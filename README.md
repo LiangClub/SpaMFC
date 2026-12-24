@@ -4,7 +4,7 @@
 
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.2.0-orange.svg)](https://github.com/spamfc/SpaMFC)
+[![Version](https://img.shields.io/badge/Version-2.2.0-orange.svg)](https://github.com/LiangClub/SpaMFC)
 
 SpaMFC (Spatial Multi-Feature Clustering) 是一个用于空间转录组数据亚群精细分群分析的Python工具包。通过整合多种特征（空间邻域特征、CNV特征、基因表达特征、生态位特征），实现准确且稳健的亚群识别与注释。同时提供基因相关性分析和CNV推断功能。
 
@@ -33,7 +33,7 @@ conda activate spamfc
 ### 从源码安装
 
 ```bash
-git clone https://github.com/spamfc/SpaMFC.git
+git clone https://github.com/LiangClub/SpaMFC.git
 cd SpaMFC
 
 # 安装
@@ -537,5 +537,5 @@ SpaMFC/
 
 ## 联系方式
 
-- 项目主页: https://github.com/spamfc/SpaMFC
-- 问题反馈: https://github.com/spamfc/SpaMFC/issues
+- 项目主页: https://github.com/LiangClub/SpaMFC
+- 问题反馈: https://github.com/LiangClub/SpaMFC/issues
