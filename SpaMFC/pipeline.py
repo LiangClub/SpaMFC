@@ -326,7 +326,12 @@ class SpaMFCPipeline:
         if verbose:
             log_step(self.logger, 9, 14, "Marker gene analysis")
         
-        markers_dict = self.marker_analyzer.analyze(adata, celltype, sample_col)
+        if self.config.marker_config.enable:
+            markers_dict = self.marker_analyzer.analyze(adata, celltype, sample_col)
+        else:
+            markers_dict = {}
+            if verbose:
+                self.logger.info("  Marker gene analysis disabled in config")
         
         self.results[celltype] = {
             "markers": markers_dict,
@@ -340,7 +345,12 @@ class SpaMFCPipeline:
         if verbose:
             log_step(self.logger, 10, 14, "Functional enrichment analysis")
         
-        enrichment_results = self.enrichment_analyzer.analyze(markers_dict)
+        if self.config.enrichment_config.enable and markers_dict:
+            enrichment_results = self.enrichment_analyzer.analyze(markers_dict)
+        else:
+            enrichment_results = {s: None for s in markers_dict}
+            if verbose:
+                self.logger.info("  Functional enrichment analysis disabled or no marker genes")
         
         self.results[celltype]["enrichment"] = enrichment_results
         

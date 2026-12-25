@@ -1,12 +1,14 @@
 # CAFs Configuration
 # Recommended: Enable spatial + expression features (no CNV)
+# Paths point at the bundled demo dataset (cell type "CAF"); adapt them to your own data.
 
-celltype: "CAFs"
+celltype: "CAF"
 
 data:
+  input_path: "./examples/adata_downsample.h5ad"
   output_dir: "./results/cafs/"
-  sample_col: "sample_id"
-  celltype_col: "anno_cell2location_res"
+  sample_col: "orig.ident"
+  celltype_col: "anno_cell2location"
 
 # Feature fusion method: adaptive/fixed/concat
 fusion_method: "adaptive"
@@ -17,17 +19,17 @@ features:
     radius: 100
     k_neighbors: 15
     fixed_weight: 0.4
-    
+
   cnv:
     use: false
     fixed_weight: 0.0
-    
+
   expression:
     use: true
     pca_dim: 50
     pca_keep_dim: 30
     fixed_weight: 0.6
-    
+
   niche:
     use: false
     fixed_weight: 0.0

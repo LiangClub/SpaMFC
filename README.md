@@ -5,6 +5,8 @@
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/Version-1.0.0-blue.svg)](https://github.com/LiangClub/SpaMFC)
+[![CI](https://github.com/LiangClub/SpaMFC/actions/workflows/ci.yml/badge.svg)](https://github.com/LiangClub/SpaMFC/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-91%20passed-brightgreen.svg)](tests/)
 
 SpaMFC (Spatial Multi-Feature Clustering) 是一个用于空间转录组数据亚群精细分群分析的Python工具包。通过整合多种特征（空间邻域特征、CNV特征、基因表达特征、生态位特征），实现准确且稳健的亚群识别与注释。同时提供基因相关性分析和CNV推断功能。
 
@@ -45,19 +47,26 @@ pip install -e ".[all]"
 
 ### 安装可选依赖
 
+可选功能按 extras 组织，可以单独安装，也可以一次安装全部：
+
 ```bash
 # 功能富集分析
-pip install gseapy>=1.0
+pip install -e ".[enrichment]"
 
 # CNV分析（恶性细胞）
-pip install infercnvpy>=0.4
+pip install -e ".[cnv]"
 
 # Excel报告生成
-pip install openpyxl>=3.0
+pip install -e ".[report]"
 
-# 安装所有可选依赖
-pip install SpaMFC[all]
+# 全部可选功能（不含 scNiche，见下文）
+pip install -e ".[all]"
+
+# 测试与开发工具
+pip install -e ".[dev]"
 ```
+
+> SpaMFC 尚未发布到 PyPI，请通过源码安装（`pip install -e .`）。
 
 ### 安装 scNiche（生态位分析）
 
@@ -85,7 +94,7 @@ pip install dgl==1.1.0+cu121 -f https://data.dgl.ai/wheels/cu121/repo.html
 pip install dgl
 
 # 3. 安装 scNiche
-pip install scNiche @ git+https://github.com/ZJUFanLab/scNiche.git
+pip install "scNiche @ git+https://github.com/ZJUFanLab/scNiche.git"
 
 # 或手动安装：
 git clone https://github.com/ZJUFanLab/scNiche.git
@@ -96,58 +105,104 @@ python setup.py install
 
 > **注意**: scNiche 需要 Python >= 3.9，建议使用 CUDA 环境以获得更好的性能。详细安装说明请参考 [scNiche GitHub](https://github.com/ZJUFanLab/scNiche)。
 
+### 使用 Docker（可选）
+
+`docker/` 目录提供多种镜像构建文件，构建时请以仓库根目录作为构建上下文：
+
+| 文件 | 说明 | 适用场景 |
+|------|------|----------|
+| `docker/Dockerfile.cpu` | CPU 镜像（含 PyTorch CPU、DGL、scNiche 及 SpaMFC） | 无 GPU 环境 |
+| `docker/Dockerfile.base` | Micromamba 基础镜像（复制整个仓库并 `pip install -e .`） | 开发、自定义扩展 |
+| `docker/Dockerfile.cuda12.4` | CUDA 12.4 + PyTorch + DGL + scNiche | 需要 GPU / niche 分析 |
+| `docker/Dockerfile` | 默认 CUDA 12.4 镜像（与 `Dockerfile.cuda12.4` 等价） | 需要 GPU / niche 分析 |
+
+```bash
+# 构建 CPU 镜像
+docker build -f docker/Dockerfile.cpu -t spamfc:cpu .
+
+# 运行示例（将仓库挂载到 /workspace）
+docker run --rm -v "$PWD:/workspace" -w /workspace spamfc:cpu \
+    SpaMFC run --input examples/adata_downsample.h5ad \
+    --celltype-col anno_cell2location --sample-col orig.ident \
+    --celltype "CAF" --features spatial,expression --output ./results/cafs
+
+# 构建 GPU 镜像并进入交互式环境
+docker build -f docker/Dockerfile.cuda12.4 -t spamfc:cuda12.4 .
+docker run --gpus all --rm -it -v "$PWD:/workspace" -w /workspace spamfc:cuda12.4
+```
+
+更详细的说明（镜像差异、镜像源、常见问题）见 [docs/DOCKER.md](docs/DOCKER.md)。
+
 ## 快速开始
+
+### 示例数据
+
+仓库内置了一份用于演示的空间转录组数据集 [`examples/adata_downsample.h5ad`](examples/adata_downsample.h5ad)：
+
+- 5000 个 spot × 31787 个基因
+- 空间坐标：`adata.obsm["spatial"]`；CNV 矩阵：`adata.obsm["X_cnv"]`
+- 样本列：`adata.obs["orig.ident"]`（BC6 / BM6）
+- 细胞类型列：`adata.obs["anno_cell2location"]`，共 12 种细胞类型（主要类型：CAF（2221）、Neuron-like cells（2188）、B Cells（245）、Tumor Cells（209）、Endothelial Cells（68）、oligodendrocytes（35）、MNP（15）、TNK（10）；其余为 Epithelial Cells、Pericytes、NSC、Smooth Muscle Cells，均不超过 4 个 spot）
+
+`examples/hg38_gencode_v27.txt` 提供人类基因坐标（TSV：`gene_symbol  chromosome  start  end`），供 CNV 推断示例使用。
 
 ### 命令行使用
 
+以下命令可直接在仓库根目录运行（请先完成 `pip install -e .`）：
+
 ```bash
-# 查看帮助信息
+# 查看帮助信息与版本
 SpaMFC --help
+SpaMFC --version
 
 # 查看数据信息
-SpaMFC info --input data.h5ad --celltype-col "anno_cell2location_res"
+SpaMFC info --input examples/adata_downsample.h5ad \
+    --celltype-col anno_cell2location --sample-col orig.ident
 
-# CAFs分析（空间+表达特征）
-SpaMFC run --input data.h5ad \
-    --celltype-col "anno_cell2location_res" \
-    --celltype "CAFs" \
+# CAF 分析（空间 + 表达特征）
+SpaMFC run --input examples/adata_downsample.h5ad \
+    --celltype-col anno_cell2location --sample-col orig.ident \
+    --celltype "CAF" \
     --features spatial,expression \
-    --fusion-method adaptive
+    --fusion-method adaptive \
+    --output ./results/cafs
 
-# 恶性肿瘤细胞分析（所有特征+固定权重）
-SpaMFC run --input data.h5ad \
-    --celltype-col "anno_cell2location_res" \
-    --celltype "Malignant cells" \
+# 肿瘤细胞分析（空间 + CNV + 表达特征）
+SpaMFC run --input examples/adata_downsample.h5ad \
+    --celltype-col anno_cell2location --sample-col orig.ident \
+    --celltype "Tumor Cells" \
     --features spatial,cnv,expression \
-    --fusion-method fixed \
-    --weights 0.3,0.3,0.4 \
-    --markers EPCAM KRT8 KRT18
+    --fusion-method fixed --weights 0.3,0.3,0.4 \
+    --markers EPCAM KRT8 KRT18 KRT19 \
+    --output ./results/malignant
 
 # 多细胞类型批量分析
-SpaMFC run-multi --input data.h5ad \
-    --celltype-col "anno_cell2location_res" \
-    --celltypes "Malignant cells,CAFs,ILC,ECs" \
-    --features spatial,expression
+SpaMFC run-multi --input examples/adata_downsample.h5ad \
+    --celltype-col anno_cell2location --sample-col orig.ident \
+    --celltypes "Tumor Cells,CAF,B Cells" \
+    --features spatial,expression \
+    --output ./results/multi
 
 # 生成配置文件
 SpaMFC config --output ./my_config.yaml --template cafs
 
 # 基因相关性分析
-SpaMFC corr --input data.h5ad \
-    --target-genes EGFR,KRAS,TP53 \
-    --de-genes GENE1,GENE2,GENE3 \
+SpaMFC corr --input examples/adata_downsample.h5ad \
+    --target-genes COL1A1,DCN,FAP,THY1,PDGFRB \
+    --de-genes POSTN,SPP1,IL6,CCL2,TNF \
     --method spearman \
     --output ./correlation_results/
 
-# CNV推断分析（恶性细胞）
-SpaMFC cnv --input data.h5ad \
-    --gtf genes.gtf \
-    --reference-key "cell_type" \
-    --reference-cat "Normal cells,Fibroblasts" \
+# CNV 推断分析（需要 infercnvpy：pip install -e ".[cnv]"）
+SpaMFC cnv --input examples/adata_downsample.h5ad \
+    --gtf examples/hg38_gencode_v27.txt \
+    --reference-key anno_cell2location \
+    --reference-cat "Neuron-like cells,B Cells,Endothelial Cells" \
     --output ./cnv_results/ \
-    --plot-heatmap \
-    --plot-umap
+    --plot-heatmap --plot-umap
 ```
+
+> `--sample-col` 默认是 `sample_id`，请按实际数据指定；本仓库示例数据使用 `orig.ident`。完整可运行的示例脚本见 [`examples/`](examples/)：`bash examples/run_cafs.sh`、`bash examples/run_malignant.sh`、`bash examples/run_multi.sh`、`bash examples/run_corr.sh`、`bash examples/run_info.sh`、`bash examples/run_cnv.sh`。
 
 ### Python API使用
 
@@ -172,20 +227,20 @@ pipeline.set_feature_usage(
 )
 
 # 分析单个细胞类型
-adata = pipeline.run(adata, "CAFs")
+adata = pipeline.run(adata, "CAF")
 
 # 批量分析多种细胞类型
-adata = pipeline.run_multi_celltypes(adata, ["Malignant cells", "CAFs", "ILC"])
+adata = pipeline.run_multi_celltypes(adata, ["Tumor Cells", "CAF", "B Cells"])
 
 # 获取分析结果
-results = pipeline.get_results("CAFs")
+results = pipeline.get_results("CAF")
 print(results["markers"])
 
 # 基因相关性分析
 corr_df, pval_df, sig_pairs = gene_correlation(
     adata,
-    target_genes=["EGFR", "KRAS", "TP53"],
-    de_genes=["GENE1", "GENE2", "GENE3"],
+    target_genes=["COL1A1", "DCN", "FAP"],
+    de_genes=["POSTN", "SPP1", "IL6"],
     method="spearman",
     threshold_p=0.05,
     output_dir="./correlation_results/"
@@ -205,9 +260,9 @@ cnv_inferencer = CNVInferencer(
 
 adata = cnv_inferencer.run_pipeline(
     adata,
-    gtf_file="genes.gtf",
-    reference_key="cell_type",
-    reference_cat=["Normal cells", "Fibroblasts"]
+    gtf_file="examples/hg38_gencode_v27.txt",
+    reference_key="anno_cell2location",
+    reference_cat=["Neuron-like cells", "B Cells"]
 )
 
 # CNV可视化
@@ -316,11 +371,13 @@ cnv_visualizer.plot_cnv_scores(adata, score_key="cnv_score")
 
 ### 相关性方法
 
-| 方法 | 说明 | 性能 |
+| 方法 | 说明 | 实现 |
 |------|------|------|
-| `pearson` | 线性相关性，适用于正态分布数据 | Numba加速 ~20x |
-| `spearman` | 秩相关性，适用于非线性关系 | Numba加速 ~10-15x |
-| `kendall` | 秩相关性，适用于小样本 | 无加速 |
+| `pearson` | 线性相关性，适用于正态分布数据 | Numba JIT 加速 |
+| `spearman` | 秩相关性，适用于非线性关系 | Numba JIT 加速 |
+| `kendall` | 秩相关性，适用于小样本 | SciPy 实现 |
+
+> 1.0.0 起，P 值使用精确的双侧 Student-t 分布（正则化不完全 Beta 函数）计算，BH/Holm/Bonferroni 校正在全部有效基因对上全局执行；NaN 值按基因对剔除。详见 [docs/CORRELATION.md](docs/CORRELATION.md)。
 
 ### 输出文件
 
@@ -364,10 +421,10 @@ cnv_visualizer.plot_cnv_scores(adata, score_key="cnv_score")
 
 ```yaml
 data:
-  input_path: "./data/input.h5ad"
+  input_path: "./examples/adata_downsample.h5ad"
   output_dir: "./results/"
-  sample_col: "sample_id"
-  celltype_col: "anno_cell2location_res"
+  sample_col: "orig.ident"
+  celltype_col: "anno_cell2location"
 
 fusion_method: "adaptive"
 
@@ -395,6 +452,21 @@ clustering:
   method: "kmeans"
   n_clusters: 5
   per_sample: true
+
+marker_analysis:
+  enable: true
+  method: "wilcoxon"
+  pval_threshold: 0.05
+  logfc_threshold: 0.25
+  top_n: 50
+
+enrichment:
+  enable: true
+  gene_sets:
+    - "GO_Biological_Process_2023"
+    - "KEGG_2021_Human"
+  pval_threshold: 0.05
+  top_n: 20
 
 unification:
   enable: true
@@ -445,29 +517,44 @@ SpaMFC/
 │   ├── malignant_config.yaml    # 恶性细胞配置
 │   ├── cafs_config.yaml         # CAFs配置
 │   └── immune_config.yaml       # 免疫细胞配置
-├── examples/                    # 示例代码
+├── examples/                    # 示例代码与示例数据
 │   ├── Python API 示例
-│   │   ├── example_malignant.py   # 恶性细胞分析示例
-│   │   ├── example_cafs.py      # CAFs分析示例
+│   │   ├── example_malignant.py   # 肿瘤细胞分析示例
+│   │   ├── example_cafs.py      # CAF 分析示例
 │   │   └── example_multi.py     # 多细胞类型分析示例
-│   └── Shell CLI 示例
-│       ├── run_cafs.sh          # CAFs分析CLI示例
-│       ├── run_malignant.sh     # 恶性细胞分析CLI示例
-│       ├── run_multi.sh         # 多细胞类型分析CLI示例
-│       ├── run_corr.sh          # 基因相关性分析CLI示例
-│       ├── run_cnv.sh          # CNV推断分析CLI示例
-│       └── run_info.sh          # 数据信息查看CLI示例
+│   ├── Shell CLI 示例
+│   │   ├── run_cafs.sh          # CAF 分析CLI示例
+│   │   ├── run_malignant.sh     # 肿瘤细胞分析CLI示例
+│   │   ├── run_multi.sh         # 多细胞类型分析CLI示例
+│   │   ├── run_corr.sh          # 基因相关性分析CLI示例
+│   │   ├── run_cnv.sh           # CNV推断分析CLI示例
+│   │   └── run_info.sh          # 数据信息查看CLI示例
+│   ├── adata_downsample.h5ad    # 示例空间转录组数据（5000 spots）
+│   └── hg38_gencode_v27.txt     # 人类基因坐标（供 CNV 示例使用）
 ├── docs/                        # 文档目录
+│   ├── DOCKER.md                # Docker 构建与使用指南
+│   └── CORRELATION.md           # 基因相关性分析说明
 ├── docker/                      # Docker 构建配置
 │   ├── Dockerfile               # 主 Dockerfile（CUDA 12.4 + PyTorch + DGL）
 │   ├── Dockerfile.base          # Micromamba 精简基础镜像
 │   ├── Dockerfile.cpu           # CPU 版本
 │   └── Dockerfile.cuda12.4      # CUDA 12.4 版本
 ├── tests/                       # 测试套件
-│   └── test_correlation_accuracy.py  # 相关性与统计精度回归测试
+│   ├── test_correlation_accuracy.py  # 相关性与统计精度回归测试
+│   ├── test_nan_handling.py          # NaN 处理回归测试
+│   ├── test_package_contract.py      # 打包/CLI/配置契约测试
+│   └── test_config_and_cli.py        # 配置加载与 CLI 模板测试
+├── .github/                     # CI 工作流与 Issue/PR 模板
 ├── setup.py                     # 安装脚本
+├── pyproject.toml               # 构建与工具配置
+├── MANIFEST.in                  # sdist 清单
 ├── requirements.txt             # 依赖列表
 ├── environment.yml              # Conda 环境
+├── CHANGELOG.md                 # 更新日志
+├── CONTRIBUTING.md              # 贡献指南
+├── CODE_OF_CONDUCT.md           # 行为准则
+├── SECURITY.md                  # 安全策略
+├── CITATION.cff                 # 引用信息
 ├── README.md                    # 项目文档
 └── LICENSE                      # MIT 许可证
 ```
@@ -496,9 +583,10 @@ SpaMFC/
 - infercnvpy >= 0.4 - CNV推断
 
 ### 可选依赖
-- gseapy >= 1.0 - 功能富集分析
-- scNiche >= 1.1 - 生态位分析
-- openpyxl >= 3.0 - Excel报告生成
+- gseapy >= 1.0 - 功能富集分析（extra: `enrichment`）
+- scNiche (`git+https://github.com/ZJUFanLab/scNiche.git`) - 生态位分析（extra: `niche`，需先安装 PyTorch 与 DGL）
+- openpyxl >= 3.0 - Excel报告生成（extra: `report`）
+- pytest / ruff / black - 测试与开发（extra: `dev`）
 
 ## 输出结果
 
@@ -531,15 +619,47 @@ SpaMFC/
 - `cnv_umap.pdf` - CNV UMAP可视化
 - `spatial/` - CNV空间分布图（可选）
 
+## 开发与测试
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+测试覆盖：统计精度回归（52 例）、NaN 处理、打包/CLI/配置契约与配置加载。CI 在 Python 3.10 / 3.11 / 3.12 上运行全部测试（见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)）。
+
+## 引用
+
+如果 SpaMFC 对您的研究有帮助，请引用：
+
+```bibtex
+@software{spamfc,
+  title   = {SpaMFC: Spatial Multi-Feature Clustering for Spatial Transcriptomics Subtype Analysis},
+  author  = {LiangClub},
+  year    = {2026},
+  version = {1.0.0},
+  url     = {https://github.com/LiangClub/SpaMFC}
+}
+```
+
+更多信息见 [CITATION.cff](CITATION.cff)。
+
+## 文档
+
+- [基因相关性分析说明](docs/CORRELATION.md)
+- [Docker 构建与使用](docs/DOCKER.md)
+- [更新日志](CHANGELOG.md)
+
 ## 许可证
 
 本项目采用 MIT 许可证。详见 [LICENSE](LICENSE) 文件。
 
 ## 贡献指南
 
-欢迎提交Issue和Pull Request来改进项目。
+欢迎提交 Issue 和 Pull Request 来改进项目！提交前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)；安全问题请按 [SECURITY.md](SECURITY.md) 私下反馈。
 
 ## 联系方式
 
 - 项目主页: https://github.com/LiangClub/SpaMFC
 - 问题反馈: https://github.com/LiangClub/SpaMFC/issues
+- 文档主页: https://spamfc.langyulab.com

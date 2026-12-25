@@ -25,6 +25,5 @@ dependencies:
   - gseapy>=1.0
   - infercnvpy>=0.4
   - openpyxl>=3.0
-  # pip-only packages
-  - pip:
-    - scNiche @ git+https://github.com/ZJUFanLab/scNiche.git
+  # Note: scNiche (niche analysis) is installed separately because it needs
+  # PyTorch and DGL first, see README "安装 scNiche（生态位分析）" and docker/.

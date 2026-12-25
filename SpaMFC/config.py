@@ -59,6 +59,7 @@ class ClusteringConfig:
 @dataclass
 class MarkerAnalysisConfig:
     """Marker gene analysis configuration"""
+    enable: bool = True
     method: str = "wilcoxon"
     pval_threshold: float = 0.05
     logfc_threshold: float = 0.25
@@ -68,6 +69,7 @@ class MarkerAnalysisConfig:
 @dataclass
 class EnrichmentConfig:
     """Functional enrichment configuration"""
+    enable: bool = True
     gene_sets: List[str] = field(default_factory=lambda: [
         "GO_Biological_Process_2023",
         "KEGG_2021_Human"
@@ -274,6 +276,7 @@ class ConfigManager:
         
         marker_cfg = yaml_config.get("marker_analysis", {})
         self.config.marker_config = MarkerAnalysisConfig(
+            enable=marker_cfg.get("enable", True),
             method=marker_cfg.get("method", "wilcoxon"),
             pval_threshold=marker_cfg.get("pval_threshold", 0.05),
             logfc_threshold=marker_cfg.get("logfc_threshold", 0.25),
@@ -282,6 +285,7 @@ class ConfigManager:
         
         enrich_cfg = yaml_config.get("enrichment", {})
         self.config.enrichment_config = EnrichmentConfig(
+            enable=enrich_cfg.get("enable", True),
             gene_sets=enrich_cfg.get("gene_sets", ["GO_Biological_Process_2023", "KEGG_2021_Human"]),
             pval_threshold=enrich_cfg.get("pval_threshold", 0.05),
             top_n=enrich_cfg.get("top_n", 20)
@@ -370,10 +374,11 @@ class ConfigManager:
             raise ValueError("NMF runs must be at least 1")
         if self.config.clustering_config.n_clusters < 2:
             raise ValueError("Number of clusters must be at least 2")
-        if self.config.marker_config.top_n <= 0:
-            raise ValueError("marker_top_n must be positive")
-        if self.config.marker_config.pval_threshold <= 0 or self.config.marker_config.pval_threshold > 1:
-            raise ValueError("pval_threshold must be between 0 and 1")
+        if self.config.marker_config.enable:
+            if self.config.marker_config.top_n <= 0:
+                raise ValueError("marker_top_n must be positive")
+            if self.config.marker_config.pval_threshold <= 0 or self.config.marker_config.pval_threshold > 1:
+                raise ValueError("pval_threshold must be between 0 and 1")
         
         output_dir = Path(self.config.output_dir)
         if not output_dir.exists():
@@ -472,12 +477,14 @@ class ConfigManager:
                 "stability_threshold": self.config.clustering_config.stability_threshold
             },
             "marker_analysis": {
+                "enable": self.config.marker_config.enable,
                 "method": self.config.marker_config.method,
                 "pval_threshold": self.config.marker_config.pval_threshold,
                 "logfc_threshold": self.config.marker_config.logfc_threshold,
                 "top_n": self.config.marker_config.top_n
             },
             "enrichment": {
+                "enable": self.config.enrichment_config.enable,
                 "gene_sets": self.config.enrichment_config.gene_sets,
                 "pval_threshold": self.config.enrichment_config.pval_threshold,
                 "top_n": self.config.enrichment_config.top_n

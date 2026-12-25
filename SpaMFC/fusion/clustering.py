@@ -80,7 +80,8 @@ class SubtypeClusterer:
             return adata
         
         subtype_col = f"{celltype}_subtype"
-        adata.obs[subtype_col] = np.nan
+        # 使用 object dtype 初始化，避免后续写入字符串标签时触发 pandas FutureWarning
+        adata.obs[subtype_col] = pd.Series(np.nan, index=adata.obs.index, dtype=object)
         
         if self.per_sample:
             adata = self._cluster_per_sample(adata, W_df, sample_col, subtype_col)

@@ -45,6 +45,7 @@ RUN pip install --no-cache-dir dgl==1.1.0 -f https://data.dgl.ai/wheels/cu121/to
 RUN pip install --no-cache-dir git+https://github.com/ZJUFanLab/scNiche.git
 
 RUN useradd -m -s /bin/bash mambauser && \
+    mkdir -p /app && \
     chown -R mambauser:mambauser /opt/conda /app
 
 USER mambauser

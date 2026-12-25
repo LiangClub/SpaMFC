@@ -21,7 +21,14 @@ Requirements:
 - openpyxl >= 3.0 (for Excel report generation)
 """
 
+import io
+import os
+
 from setuptools import setup, find_packages
+
+HERE = os.path.abspath(os.path.dirname(__file__))
+with io.open(os.path.join(HERE, "README.md"), "r", encoding="utf-8") as f:
+    LONG_DESCRIPTION = f.read()
 
 packages = find_packages(exclude=["tests", "tests.*"])
 
@@ -29,11 +36,30 @@ setup(
     name="SpaMFC",
     version="1.0.0",
     description="Spatial Multi-Feature Clustering for Spatial Transcriptomics Subtype Analysis",
-    author="SpaMFC Team",
-    author_email="spamfc@example.com",
+    long_description=LONG_DESCRIPTION,
+    long_description_content_type="text/markdown",
+    author="LiangClub",
+    author_email="liangyu@geneplus.org.cn",
     url="https://github.com/LiangClub/SpaMFC",
     license="MIT",
+    keywords=[
+        "bioinformatics",
+        "spatial-transcriptomics",
+        "subtype-clustering",
+        "multi-modal",
+        "nmf",
+        "gene-correlation",
+        "cnv",
+    ],
+    project_urls={
+        "Homepage": "https://spamfc.langyulab.com",
+        "Repository": "https://github.com/LiangClub/SpaMFC",
+        "Issues": "https://github.com/LiangClub/SpaMFC/issues",
+        "Changelog": "https://github.com/LiangClub/SpaMFC/blob/main/CHANGELOG.md",
+    },
     packages=packages,
+    package_data={"SpaMFC": ["templates/*.yaml"]},
+    include_package_data=True,
     install_requires=[
         "scanpy>=1.10",
         "numpy>=1.20",
@@ -54,6 +80,8 @@ setup(
         "cnv": ["infercnvpy>=0.4"],
         "niche": ["scNiche @ git+https://github.com/ZJUFanLab/scNiche.git"],
         "report": ["openpyxl>=3.0"],
+        "test": ["pytest>=7.0"],
+        "dev": ["pytest>=7.0", "ruff>=0.4", "black>=22.0"],
         "all": [
             "gseapy>=1.0",
             "infercnvpy>=0.4",
@@ -68,12 +96,14 @@ setup(
     },
     python_requires=">=3.10",
     classifiers=[
-        "Development Status :: 4 - Beta",
+        "Development Status :: 5 - Production/Stable",
         "Intended Audience :: Science/Research",
         "License :: OSI Approved :: MIT License",
+        "Operating System :: OS Independent",
         "Programming Language :: Python :: 3",
         "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
+        "Programming Language :: Python :: 3.12",
         "Topic :: Scientific/Engineering :: Bio-Informatics",
     ],
 )

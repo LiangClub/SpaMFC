@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+# Package metadata lives in setup.py (kept for backwards compatibility).
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --tb=short"
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+exclude = ["examples", "docker", "docs", "configs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501", "E722", "E741", "F401", "F403", "F841"]
+
+[tool.black]
+line-length = 120
+target-version = ["py310"]
+
+[tool.coverage.run]
+source = ["SpaMFC"]
+omit = ["*/tests/*"]

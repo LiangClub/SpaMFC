@@ -1,61 +1,72 @@
 """
-Example: CAFs Subtype Analysis
+Example: CAF Subtype Analysis (Python API)
 
-This example demonstrates how to analyze CAFs (Cancer Associated Fibroblasts)
-subtypes using spatial and expression features (no CNV).
+Demonstrates how to analyze CAF (Cancer Associated Fibroblasts) subtypes
+using spatial and expression features (no CNV).
 
-Feature selection (user configurable):
-- use_spatial: True (spatial neighborhood features)
-- use_cnv: False (CAFs are not malignant, no CNV)
-- use_expression: True (gene expression features)
+By default this example runs on the bundled demo dataset
+(examples/adata_downsample.h5ad). Replace DATA_PATH / CONFIG_PATH to use
+your own data.
 """
+
+import sys
+from pathlib import Path
 
 import scanpy as sc
 
-from SpaMFC import SpaMFCPipeline
+REPO_ROOT = Path(__file__).resolve().parent.parent
+# Allow running directly from a fresh clone without `pip install -e .`
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from SpaMFC import SpaMFCPipeline  # noqa: E402
+DATA_PATH = REPO_ROOT / "examples" / "adata_downsample.h5ad"
+CONFIG_PATH = REPO_ROOT / "configs" / "cafs_config.yaml"
+CELLTYPE = "CAF"
+OUTPUT_PATH = REPO_ROOT / "results" / "cafs" / "caf_subtype_annotated.h5ad"
+
 
 def main():
     print("=" * 60)
-    print("SpaMFC Example: CAFs Subtype Analysis")
+    print("SpaMFC Example: CAF Subtype Analysis")
     print("=" * 60)
-    
-    adata = sc.read_h5ad("./data/input.h5ad")
-    
+
+    adata = sc.read_h5ad(str(DATA_PATH))
     print(f"Loaded data: {adata.shape[0]} cells, {adata.shape[1]} genes")
-    
-    pipeline = SpaMFCPipeline("./configs/cafs_config.yaml")
-    
+
+    pipeline = SpaMFCPipeline(str(CONFIG_PATH))
     pipeline.set_feature_usage(
         use_spatial=True,
         use_cnv=False,
         use_expression=True,
         use_niche=False
     )
-    
+    pipeline.config.nmf_config.n_runs = 5
+    pipeline.config.clustering_config.n_clusters = 4
     pipeline.print_config()
-    
-    adata = pipeline.run(adata, "CAFs")
-    
-    subtype_col = "CAFs_subtype"
-    unified_col = "CAFs_subtype_unified"
-    
+
+    adata = pipeline.run(adata, CELLTYPE)
+
+    subtype_col = f"{CELLTYPE}_subtype"
+    unified_col = f"{CELLTYPE}_subtype_unified"
+
     print("\nSubtype distribution:")
     print(adata.obs[subtype_col].value_counts())
-    
+
     if unified_col in adata.obs:
         print("\nUnified subtype distribution:")
         print(adata.obs[unified_col].value_counts())
-    
-    results = pipeline.get_results("CAFs")
-    
+
+    results = pipeline.get_results(CELLTYPE)
     print("\nMarker genes for each subtype:")
     for subtype, markers in results.get("markers", {}).items():
         print(f"  {subtype}: {markers[:5]}")
-    
-    adata.write_h5ad("./results/cafs/cafs_subtype_annotated.h5ad")
-    
-    print("\nResults saved to ./results/cafs/")
+
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    adata.write_h5ad(str(OUTPUT_PATH))
+    print(f"\nResults saved to {OUTPUT_PATH}")
     print("=" * 60)
+
 
 if __name__ == "__main__":
     main()

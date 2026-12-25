@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "SpaMFC: Spatial Multi-Feature Clustering for Spatial Transcriptomics Subtype Analysis"
+type: software
+authors:
+  - name: "LiangClub"
+version: 1.0.0
+date-released: "2026-12-25"
+license: MIT
+repository-code: "https://github.com/LiangClub/SpaMFC"
+url: "https://spamfc.langyulab.com"
+keywords:
+  - "spatial transcriptomics"
+  - "subtype clustering"
+  - "multi-modal"
+  - "NMF"
+  - "CNV"
+  - "gene correlation"
+  - "bioinformatics"

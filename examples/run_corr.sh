@@ -1,25 +1,29 @@
 #!/bin/bash
 # SpaMFC Gene Correlation Analysis Example (CLI)
 #
-# This script demonstrates how to perform gene correlation analysis
-# on spatial transcriptomics data.
+# Demonstrates gene correlation analysis on spatial transcriptomics data.
+# By default this script runs on the bundled demo dataset
+# (examples/adata_downsample.h5ad); the gene lists below all exist in that dataset.
 #
 # Usage:
-#   bash run_corr.sh
+#   bash examples/run_corr.sh
+#   INPUT_FILE=/path/to/data.h5ad bash examples/run_corr.sh
 
 set -e
 
-# Configuration
-INPUT_FILE="./data/input.h5ad"
-OUTPUT_DIR="./results/correlation"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(dirname "${SCRIPT_DIR}")"
+
+# Configuration (override via environment variables)
+INPUT_FILE="${INPUT_FILE:-${REPO_ROOT}/examples/adata_downsample.h5ad}"
+OUTPUT_DIR="${OUTPUT_DIR:-${REPO_ROOT}/results/correlation}"
 
 # Target genes (markers of interest)
-TARGET_GENES="COL1A1,DCN,FAP,THY1,PDGFRB"
+TARGET_GENES="${TARGET_GENES:-COL1A1,DCN,FAP,THY1,PDGFRB}"
 
 # DE genes (differentially expressed genes)
-DE_GENES="POSTN,SPP1,IL6,CCL2,TNF"
+DE_GENES="${DE_GENES:-POSTN,SPP1,IL6,CCL2,TNF}"
 
-# Create output directory
 mkdir -p "${OUTPUT_DIR}"
 
 echo "=========================================="
@@ -29,10 +33,9 @@ echo "Input: ${INPUT_FILE}"
 echo "Output: ${OUTPUT_DIR}"
 echo ""
 
-# Check if input file exists
 if [ ! -f "${INPUT_FILE}" ]; then
     echo "Error: Input file not found: ${INPUT_FILE}"
-    echo "Please prepare your data file first."
+    echo "Set INPUT_FILE=/path/to/your.h5ad or use the bundled examples/adata_downsample.h5ad"
     exit 1
 fi
 

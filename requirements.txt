@@ -1,6 +1,4 @@
-# SpaMFC Dependencies
-
-# Core dependencies
+# SpaMFC core dependencies (installed by `pip install -e .`)
 scanpy>=1.10
 numpy>=1.20
 pandas>=2.0
@@ -10,26 +8,15 @@ matplotlib>=3.5
 seaborn>=0.12
 pyyaml>=6.0
 umap-learn>=0.5
-
-# Gene correlation analysis dependencies
 numba>=0.56
 tqdm>=4.60
 psutil>=5.8
 statsmodels>=0.13
 
-# Optional dependencies for specific features
-# For functional enrichment analysis
-gseapy>=1.0
-
-# For CNV analysis (malignant cells only)
-infercnvpy>=0.4
-
-# For niche analysis (install from GitHub)
-scNiche @ git+https://github.com/ZJUFanLab/scNiche.git
-
-# For Excel report generation
-openpyxl>=3.0
-
-# For data handling
-h5py>=3.0
-anndata>=0.8
+# Optional feature dependencies (install with extras, e.g. `pip install -e ".[cnv]"`):
+#   enrichment: gseapy>=1.0
+#   cnv:        infercnvpy>=0.4
+#   niche:      scNiche @ git+https://github.com/ZJUFanLab/scNiche.git
+#   report:     openpyxl>=3.0
+#   dev:        pytest>=7.0, ruff>=0.4, black>=22.0
+#   all:        all of the above optional features

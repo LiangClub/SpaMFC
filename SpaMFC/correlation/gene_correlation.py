@@ -2,12 +2,12 @@
 SpaMFC Gene Correlation Analysis Module
 
 Core features:
-1. Shared memory - multi-process data sharing, zero-copy
-2. Batch streaming processing - memory usage <1GB
-3. Numba vectorization acceleration - 10-20x speedup
-4. Memory mapping - supports TB-scale data
-5. float16 compression - halved memory usage
-6. Exact Student-t two-sided P-values via incomplete beta (Numba accelerated)
+1. Shared memory - zero-copy result buffers with a unique per-process prefix
+2. Batch streaming processing - batch size bounded by max_memory_mb
+3. Numba vectorization acceleration - batch Pearson/Spearman, threads via n_workers
+4. Memory mapping - automatic fallback to temp-file mapping when /dev/shm is unavailable
+5. Exact Student-t two-sided P-values via incomplete beta (Numba accelerated)
+6. Global exact multiple-testing correction - BH/Bonferroni/Holm over all P-values
 """
 
 import math
@@ -38,7 +38,8 @@ except ImportError:
     TQDM_AVAILABLE = False
 
 try:
-    from numba import njit, prange, float32, int32
+    from numba import (njit, prange, float32, int32,
+                       get_num_threads, set_num_threads)
     NUMBA_AVAILABLE = True
 except ImportError:
     NUMBA_AVAILABLE = False
@@ -48,10 +49,22 @@ except ImportError:
         return decorator
     def prange(x):
         return range(x)
+    def get_num_threads():
+        return 1
+    def set_num_threads(n):
+        return None
 
 MAX_MEMORY_MB = 512
 BATCH_SIZE = 500
-CACHE_DIR = tempfile.mkdtemp(prefix="correlation_cache_")
+_CACHE_DIR = None
+
+
+def _get_cache_dir():
+    """Lazily create the fallback cache directory (never at import time)."""
+    global _CACHE_DIR
+    if _CACHE_DIR is None:
+        _CACHE_DIR = tempfile.mkdtemp(prefix="correlation_cache_")
+    return _CACHE_DIR
 
 # ---------- Exact Student-t two-sided p-value (Numba-compatible) ----------
 _BETA_EPS = 3e-14
@@ -139,7 +152,7 @@ def _correlation_pvalue(r: float, n_valid: int) -> float:
 
 
 if NUMBA_AVAILABLE:
-    @njit(fastmath=True, cache=True)
+    @njit(cache=True)
     def _get_ranks(values: np.ndarray) -> np.ndarray:
         n = len(values)
         ranks = np.empty(n, dtype=np.float64)
@@ -155,7 +168,7 @@ if NUMBA_AVAILABLE:
             i = j
         return ranks
     
-    @njit(fastmath=True, cache=True)
+    @njit(cache=True)
     def spearman_numba_ultra(x: np.ndarray, y: np.ndarray) -> Tuple[float32, float32]:
         n = len(x)
         if n < 3:
@@ -192,36 +205,52 @@ if NUMBA_AVAILABLE:
         p = _correlation_pvalue(r, n_valid)
         return np.float32(r), np.float32(p)
     
-    @njit(fastmath=True, cache=True)
+    @njit(cache=True)
     def pearson_numba_ultra(x: np.ndarray, y: np.ndarray) -> Tuple[float32, float32]:
+        """Numba Pearson correlation with pairwise NaN filtering."""
         n = len(x)
-        if n < 3:
+        valid_mask = ~np.isnan(x) & ~np.isnan(y)
+        n_valid = 0
+        for i in range(n):
+            if valid_mask[i]:
+                n_valid += 1
+        if n_valid < 3:
             return np.float32(np.nan), np.float32(1.0)
+
         x_sum = 0.0
         y_sum = 0.0
         for i in range(n):
-            x_sum += x[i]
-            y_sum += y[i]
-        x_mean = x_sum / n
-        y_mean = y_sum / n
+            if valid_mask[i]:
+                x_sum += x[i]
+                y_sum += y[i]
+
+        x_mean = x_sum / n_valid
+        y_mean = y_sum / n_valid
+
         cov = 0.0
         var_x = 0.0
         var_y = 0.0
         for i in range(n):
-            dx = x[i] - x_mean
-            dy = y[i] - y_mean
-            cov += dx * dy
-            var_x += dx * dx
-            var_y += dy * dy
+            if valid_mask[i]:
+                dx = x[i] - x_mean
+                dy = y[i] - y_mean
+                cov += dx * dy
+                var_x += dx * dx
+                var_y += dy * dy
+
         if var_x == 0 or var_y == 0:
             return np.float32(np.nan), np.float32(1.0)
+
         r = cov / np.sqrt(var_x * var_y)
-        if r > 1.0: r = 1.0
-        if r < -1.0: r = -1.0
-        p = _correlation_pvalue(r, n)
+        if r > 1.0:
+            r = 1.0
+        if r < -1.0:
+            r = -1.0
+
+        p = _correlation_pvalue(r, n_valid)
         return np.float32(r), np.float32(p)
-    
-    @njit(fastmath=True, cache=True)
+
+    @njit(cache=True)
     def compute_correlation_numba(x: np.ndarray, y: np.ndarray, min_samples: int32, method: int) -> Tuple[float32, float32]:
         n = len(x)
         if n < min_samples:
@@ -267,7 +296,7 @@ if NUMBA_AVAILABLE:
         p = _correlation_pvalue(r, valid_count)
         return np.float32(r), np.float32(p)
     
-    @njit(fastmath=True, cache=True, parallel=True)
+    @njit(cache=True, parallel=True)
     def batch_correlations(target_data: np.ndarray, de_data_batch: np.ndarray,
                           start_idx: int, batch_size: int, method: int, min_samples: int) -> Tuple[np.ndarray, np.ndarray]:
         n_de = de_data_batch.shape[0]
@@ -324,7 +353,7 @@ class SharedMemoryManager:
         except Exception as e:
             if self.logger:
                 self.logger.warning(f"Shared memory failed, using memory mapping: {e}")
-            temp_file = os.path.join(CACHE_DIR, f"{self.prefix}_{name}.dat")
+            temp_file = os.path.join(_get_cache_dir(), f"{self.prefix}_{name}.dat")
             self.temp_files[name] = temp_file
             with open(temp_file, 'wb') as f:
                 f.truncate(size)
@@ -378,7 +407,7 @@ class GeneCorrelationAnalyzer:
         self.use_dtype = use_dtype
         self.sample_spots = sample_spots
         self.batch_size = batch_size
-        self.enable_numba = enable_numba and method in ['pearson', 'spearman'] and NUMBA_AVAILABLE
+        self.enable_numba = enable_numba and self.method in ['pearson', 'spearman'] and NUMBA_AVAILABLE
         self.verbose = verbose
         
         self.logger = self._setup_logger(log_dir, verbose)
@@ -478,7 +507,7 @@ class GeneCorrelationAnalyzer:
         
         try:
             sample_series = expr_df.iloc[0]
-            is_sparse = pd.api.types.is_sparse(sample_series) or hasattr(sample_series, 'sparse')
+            is_sparse = isinstance(sample_series.dtype, pd.SparseDtype) or hasattr(sample_series, 'sparse')
         except:
             is_sparse = False
         
@@ -529,8 +558,20 @@ class GeneCorrelationAnalyzer:
         n_target = len(target_data)
         n_de = len(de_data)
         
+        # Bound batch size by max_memory_mb (one float32 row per spot per gene)
+        n_spots = max((len(x) for x in target_data), default=0)
+        bytes_per_row = max(1, n_spots * 4)
+        budget_bytes = max(1, int(self.max_memory_mb)) * 1024 * 1024
+        max_rows = max(1, int(budget_bytes * 0.5 // bytes_per_row))
+        effective_batch = max(1, min(self.batch_size, max_rows))
+        de_chunk_size = max(1, min(500, max_rows))
+        if effective_batch < self.batch_size:
+            self.logger.info(
+                f"[Correlation] Memory budget {self.max_memory_mb}MB -> batch size reduced to {effective_batch} (was {self.batch_size})"
+            )
+        
         self.logger.info(f"[Correlation] Streaming calc ({n_target}x{n_de} = {n_target*n_de:,} pairs)")
-        self.logger.info(f"[Correlation] Using {self.n_workers} processes, batch size {self.batch_size}")
+        self.logger.info(f"[Correlation] Using {self.n_workers} Numba threads, batch size {effective_batch}")
         self.logger.info(f"[Correlation] Expected memory: <{self.max_memory_mb}MB")
         
         corr_shm = self.shm_manager.create_shared_array(
@@ -543,19 +584,18 @@ class GeneCorrelationAnalyzer:
         corr_shm.fill(np.nan)
         pval_shm.fill(1.0)
         
-        n_batches = (n_target + self.batch_size - 1) // self.batch_size
+        n_batches = (n_target + effective_batch - 1) // effective_batch
         
         with tqdm(total=n_batches, desc="Correlation", unit="batch",
                  disable=not self.verbose or not TQDM_AVAILABLE) as pbar:
             
             for batch_idx in range(n_batches):
-                start_idx = batch_idx * self.batch_size
-                end_idx = min(start_idx + self.batch_size, n_target)
+                start_idx = batch_idx * effective_batch
+                end_idx = min(start_idx + effective_batch, n_target)
                 batch_size_actual = end_idx - start_idx
                 
                 target_batch = target_data[start_idx:end_idx]
                 
-                de_chunk_size = 500
                 n_de_chunks = (n_de + de_chunk_size - 1) // de_chunk_size
                 
                 for de_chunk_idx in range(n_de_chunks):
@@ -937,14 +977,22 @@ class GeneCorrelationAnalyzer:
             )
             
             self.logger.info("[Step 4/5] Correlation calculation...")
-            corr_shm, pval_shm = self._calculate_correlation_streaming(
-                target_data, de_data
-            )
+            prev_threads = None
+            if self.enable_numba and NUMBA_AVAILABLE:
+                prev_threads = get_num_threads()
+                set_num_threads(max(1, min(int(self.n_workers), prev_threads)))
+            try:
+                corr_shm, pval_shm = self._calculate_correlation_streaming(
+                    target_data, de_data
+                )
+            finally:
+                if prev_threads is not None:
+                    set_num_threads(prev_threads)
             
             self.logger.info("[Step 5/5] P-value correction...")
             pval_shm = self._adjust_p_values_streaming(pval_shm)
             
-            self.logger.info("[Step 6/5] Extracting significant pairs...")
+            self.logger.info("[Step 6/6] Extracting significant pairs...")
             sig_pairs = self._extract_significant_pairs_efficient(
                 corr_shm, pval_shm, target_genes_in, de_genes_in
             )
@@ -962,7 +1010,8 @@ class GeneCorrelationAnalyzer:
                 'p_adjust': self.p_adjust,
                 'threshold_p': self.threshold_p,
                 'significant_pairs_count': len(sig_pairs),
-                'max_memory_mb': self._get_memory_usage(),
+                'max_memory_mb': self.max_memory_mb,
+                'peak_memory_mb': self._get_memory_usage(),
                 'n_workers': self.n_workers,
                 'batch_size': self.batch_size
             })

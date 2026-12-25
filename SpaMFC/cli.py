@@ -25,6 +25,7 @@ try:
 except ImportError:
     warnings.warn("scanpy not installed")
 
+from SpaMFC import __version__
 from SpaMFC.utils.logger import setup_logger, log_section
 
 
@@ -66,7 +67,7 @@ Examples:
     parser.add_argument(
         "--version", "-v",
         action="version",
-        version="SpaMFC v2.2.0"
+        version=f"SpaMFC v{__version__}"
     )
     
     subparsers = parser.add_subparsers(
@@ -130,6 +131,9 @@ def _add_run_multi_subparser(subparsers):
     _add_data_args(multi_parser)
     _add_feature_args(multi_parser)
     _add_fusion_args(multi_parser)
+    _add_analysis_args(multi_parser)
+    _add_annotation_args(multi_parser)
+    _add_visualization_args(multi_parser)
     _add_runtime_args(multi_parser)
     
     multi_parser.add_argument(
@@ -956,6 +960,8 @@ def run_command(args):
     
     pipeline.config.marker_config.top_n = args.marker_top_n
     pipeline.config.marker_config.pval_threshold = args.pval_threshold
+    pipeline.config.marker_config.enable = args.enable_marker_analysis and not args.disable_marker_analysis
+    pipeline.config.enrichment_config.enable = args.enable_enrichment and not args.disable_enrichment
     
     pipeline.config.unification_config.enable = args.enable_unification and not args.disable_unification
     
@@ -1035,9 +1041,28 @@ def run_multi_command(args):
     pipeline.config.celltype_col = args.celltype_col
     pipeline.config.sample_col = args.sample_col
     pipeline.config.runtime_config.verbose = args.verbose and not args.quiet
+    pipeline.config.runtime_config.n_jobs = args.n_jobs
     
     features = parse_features(args.features)
+    pipeline.set_feature_usage(**features)
     pipeline.config.fusion_method = args.fusion_method
+    
+    pipeline.config.spatial_config.radius = args.radius
+    pipeline.config.spatial_config.k_neighbors = args.k_neighbors
+    pipeline.config.clustering_config.n_clusters = args.n_clusters
+    pipeline.config.nmf_config.n_components = args.nmf_components
+    pipeline.config.nmf_config.n_runs = args.nmf_runs
+    pipeline.config.clustering_config.method = args.clustering_method
+    pipeline.config.clustering_config.resolution = args.resolution
+    pipeline.config.clustering_config.per_sample = args.per_sample and not args.global_cluster
+    pipeline.config.marker_config.top_n = args.marker_top_n
+    pipeline.config.marker_config.pval_threshold = args.pval_threshold
+    pipeline.config.marker_config.enable = args.enable_marker_analysis and not args.disable_marker_analysis
+    pipeline.config.enrichment_config.enable = args.enable_enrichment and not args.disable_enrichment
+    pipeline.config.unification_config.enable = args.enable_unification and not args.disable_unification
+    pipeline.config.visualization_config.save_plots = args.save_plots and not args.no_plots
+    pipeline.config.visualization_config.format = args.plot_format
+    pipeline.config.visualization_config.dpi = args.dpi
     
     weights = parse_weights(args.weights, args.features)
     if "spatial" in weights:
@@ -1128,17 +1153,29 @@ def config_command(args):
     from SpaMFC.config import ConfigManager
     
     template_files = {
-        "default": "configs/default_config.yaml",
-        "malignant": "configs/malignant_config.yaml",
-        "cafs": "configs/cafs_config.yaml",
-        "immune": "configs/immune_config.yaml"
+        "default": "default_config.yaml",
+        "malignant": "malignant_config.yaml",
+        "cafs": "cafs_config.yaml",
+        "immune": "immune_config.yaml"
     }
     
-    template_path = template_files.get(args.template)
+    template_name = template_files.get(args.template)
+    package_dir = Path(__file__).resolve().parent
+    repo_root = package_dir.parent
+    template_path = None
+    if template_name:
+        candidates = [
+            package_dir / "templates" / template_name,
+            repo_root / "configs" / template_name,
+        ]
+        for candidate in candidates:
+            if candidate.exists():
+                template_path = candidate
+                break
     
-    if template_path and Path(template_path).exists():
+    if template_path is not None:
         import shutil
-        shutil.copy(template_path, args.output)
+        shutil.copy(str(template_path), args.output)
         cli_logger.info(f"Config file generated: {args.output}")
         cli_logger.info(f"Template: {args.template}")
     else:
@@ -1147,7 +1184,7 @@ def config_command(args):
         cli_logger.info(f"Default config file generated: {args.output}")
     
     cli_logger.info(f"Edit the config file to customize your analysis parameters.")
-    cli_logger.info(f"Usage: SpaMFC run --config {args.output} --input data.h5ad --celltype-col 'anno_cell2location_res' --celltype 'CAFs'")
+    cli_logger.info(f"Usage: SpaMFC run --config {args.output} --input examples/adata_downsample.h5ad --celltype-col anno_cell2location --sample-col orig.ident --celltype CAF")
 
 
 def cnv_command(args):

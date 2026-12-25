@@ -1,12 +1,13 @@
 # SpaMFC Default Configuration File
-# Users can freely choose which features to use
+# Users can freely choose which features to use.
+# The default paths point at the bundled demo dataset; replace them with your own data.
 
 # ==================== Data Input Configuration ====================
 data:
-  input_path: "./data/input.h5ad"
+  input_path: "./examples/adata_downsample.h5ad"
   output_dir: "./results/"
-  sample_col: "sample_id"
-  celltype_col: "anno_cell2location_res"
+  sample_col: "orig.ident"
+  celltype_col: "anno_cell2location"
   spatial_key: "spatial"
   cnv_key: "X_cnv"
 
@@ -23,7 +24,7 @@ features:
     k_neighbors: 15
     weight_method: "adaptive"
     fixed_weight: 0.3
-    
+
   # CNV features - Only for malignant cells, User can enable/disable
   cnv:
     use: false
@@ -32,7 +33,7 @@ features:
     umap_dim: 2
     marker_filter: true
     fixed_weight: 0.3
-    
+
   # Gene expression features - User can enable/disable
   expression:
     use: true
@@ -42,7 +43,7 @@ features:
     umap_dim: 2
     pca_keep_dim: 30
     fixed_weight: 0.4
-    
+
   # Niche features (scNiche) - User can enable/disable
   niche:
     use: false
@@ -69,6 +70,7 @@ clustering:
 
 # ==================== Marker Gene Analysis Configuration ====================
 marker_analysis:
+  enable: true
   method: "wilcoxon"
   pval_threshold: 0.05
   logfc_threshold: 0.25
@@ -76,6 +78,7 @@ marker_analysis:
 
 # ==================== Functional Enrichment Configuration ====================
 enrichment:
+  enable: true
   gene_sets:
     - "GO_Biological_Process_2023"
     - "KEGG_2021_Human"
