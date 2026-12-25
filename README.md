@@ -4,7 +4,7 @@
 
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.2.0-orange.svg)](https://github.com/LiangClub/SpaMFC)
+[![Version](https://img.shields.io/badge/Version-1.0.0-blue.svg)](https://github.com/LiangClub/SpaMFC)
 
 SpaMFC (Spatial Multi-Feature Clustering) 是一个用于空间转录组数据亚群精细分群分析的Python工具包。通过整合多种特征（空间邻域特征、CNV特征、基因表达特征、生态位特征），实现准确且稳健的亚群识别与注释。同时提供基因相关性分析和CNV推断功能。
 
@@ -457,15 +457,19 @@ SpaMFC/
 │       ├── run_corr.sh          # 基因相关性分析CLI示例
 │       ├── run_cnv.sh          # CNV推断分析CLI示例
 │       └── run_info.sh          # 数据信息查看CLI示例
-├── docker/                      # Docker配置
-│   ├── Dockerfile               # GPU版本
-│   ├── Dockerfile.cpu           # CPU版本
-│   └── Dockerfile.cuda12.4      # CUDA 12.4版本
-├── Dockerfile                   # 主Docker文件
+├── docs/                        # 文档目录
+├── docker/                      # Docker 构建配置
+│   ├── Dockerfile               # 主 Dockerfile（CUDA 12.4 + PyTorch + DGL）
+│   ├── Dockerfile.base          # Micromamba 精简基础镜像
+│   ├── Dockerfile.cpu           # CPU 版本
+│   └── Dockerfile.cuda12.4      # CUDA 12.4 版本
+├── tests/                       # 测试套件
+│   └── test_correlation_accuracy.py  # 相关性与统计精度回归测试
 ├── setup.py                     # 安装脚本
 ├── requirements.txt             # 依赖列表
+├── environment.yml              # Conda 环境
 ├── README.md                    # 项目文档
-└── LICENSE                      # 许可证
+└── LICENSE                      # MIT 许可证
 ```
 
 ## 依赖说明

@@ -27,11 +27,11 @@ packages = find_packages(exclude=["tests", "tests.*"])
 
 setup(
     name="SpaMFC",
-    version="2.2.0",
+    version="1.0.0",
     description="Spatial Multi-Feature Clustering for Spatial Transcriptomics Subtype Analysis",
     author="SpaMFC Team",
     author_email="spamfc@example.com",
-    url="https://github.com/spamfc/SpaMFC",
+    url="https://github.com/LiangClub/SpaMFC",
     license="MIT",
     packages=packages,
     install_requires=[

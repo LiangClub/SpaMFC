@@ -237,18 +237,15 @@ def plot_correlation_heatmap(
     save_path: Optional[str] = None,
     dpi: int = 300
 ) -> plt.Figure:
-    sig_mask = pval_matrix < threshold_p
-    annot_text = np.empty_like(corr_matrix.values, dtype=object)
-    for i in range(corr_matrix.shape[0]):
-        for j in range(corr_matrix.shape[1]):
-            corr = f"{corr_matrix.iloc[i, j]:.2f}"
-            sig = "*" if sig_mask.iloc[i, j] else ""
-            annot_text[i, j] = f"{corr}{sig}"
+    corr_values = np.asarray(corr_matrix.values, dtype=np.float64)
+    sig_mask = np.asarray(pval_matrix.values) < threshold_p
+    corr_text = np.char.add(np.char.mod("%.2f", corr_values).astype(object),
+                            np.where(sig_mask, "*", ""))
 
     plt.figure(figsize=figsize)
     sns.heatmap(
         corr_matrix,
-        annot=annot_text,
+        annot=corr_text,
         fmt="",
         cmap=cmap,
         vmin=-1,

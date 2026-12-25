@@ -7,9 +7,10 @@ Core features:
 3. Numba vectorization acceleration - 10-20x speedup
 4. Memory mapping - supports TB-scale data
 5. float16 compression - halved memory usage
-6. Approximate P-value calculation - avoids scipy overhead
+6. Exact Student-t two-sided P-values via incomplete beta (Numba accelerated)
 """
 
+import math
 import numpy as np
 import pandas as pd
 import scipy.sparse as sp
@@ -26,9 +27,7 @@ import tempfile
 import mmap
 import gzip
 from pathlib import Path
-from concurrent.futures import ProcessPoolExecutor, as_completed
 from multiprocessing import shared_memory
-from functools import partial
 
 warnings.filterwarnings("ignore")
 
@@ -40,7 +39,6 @@ except ImportError:
 
 try:
     from numba import njit, prange, float32, int32
-    from numba.typed import List as NumbaList
     NUMBA_AVAILABLE = True
 except ImportError:
     NUMBA_AVAILABLE = False
@@ -55,9 +53,93 @@ MAX_MEMORY_MB = 512
 BATCH_SIZE = 500
 CACHE_DIR = tempfile.mkdtemp(prefix="correlation_cache_")
 
+# ---------- Exact Student-t two-sided p-value (Numba-compatible) ----------
+_BETA_EPS = 3e-14
+_BETA_FPMIN = 1e-300
+_BETA_MAXIT = 200
+
+
+@njit(cache=True)
+def _betacf(a: float, b: float, x: float) -> float:
+    """Continued fraction for the incomplete beta function (Lentz's method)."""
+    qab = a + b
+    qap = a + 1.0
+    qam = a - 1.0
+    c = 1.0
+    d = 1.0 - qab * x / qap
+    if abs(d) < _BETA_FPMIN:
+        d = _BETA_FPMIN
+    d = 1.0 / d
+    h = d
+    for m in range(1, _BETA_MAXIT + 1):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        if abs(d) < _BETA_FPMIN:
+            d = _BETA_FPMIN
+        c = 1.0 + aa / c
+        if abs(c) < _BETA_FPMIN:
+            c = _BETA_FPMIN
+        d = 1.0 / d
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        if abs(d) < _BETA_FPMIN:
+            d = _BETA_FPMIN
+        c = 1.0 + aa / c
+        if abs(c) < _BETA_FPMIN:
+            c = _BETA_FPMIN
+        d = 1.0 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < _BETA_EPS:
+            break
+    return h
+
+
+@njit(cache=True)
+def _regularized_betainc(a: float, b: float, x: float) -> float:
+    """Regularized incomplete beta I_x(a, b), accurate to ~1e-12."""
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    bt = np.exp(
+        math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
+        + a * np.log(x) + b * np.log1p(-x)
+    )
+    if x < (a + 1.0) / (a + b + 2.0):
+        return bt * _betacf(a, b, x) / a
+    return 1.0 - bt * _betacf(b, a, 1.0 - x) / b
+
+
+@njit(cache=True)
+def _t_pvalue_two_sided(t_stat: float, df: float) -> float:
+    """Exact two-sided Student-t p-value: I_{df/(df+t^2)}(df/2, 1/2)."""
+    at = abs(t_stat)
+    if df <= 0.0:
+        return 1.0
+    if at == 0.0:
+        return 1.0
+    if at > 1e150:
+        return 0.0
+    x = df / (df + at * at)
+    p = _regularized_betainc(0.5 * df, 0.5, x)
+    if p > 1.0:
+        p = 1.0
+    return p
+
+
+@njit(cache=True)
+def _correlation_pvalue(r: float, n_valid: int) -> float:
+    if abs(r) >= 1.0 or n_valid <= 2:
+        return 0.0
+    t_stat = r * np.sqrt((n_valid - 2) / (1.0 - r * r))
+    return _t_pvalue_two_sided(t_stat, float(n_valid - 2))
+
 
 if NUMBA_AVAILABLE:
-    @njit(fastmath=True, cache=True, parallel=True)
+    @njit(fastmath=True, cache=True)
     def _get_ranks(values: np.ndarray) -> np.ndarray:
         n = len(values)
         ranks = np.empty(n, dtype=np.float64)
@@ -73,7 +155,7 @@ if NUMBA_AVAILABLE:
             i = j
         return ranks
     
-    @njit(fastmath=True, cache=True, parallel=True)
+    @njit(fastmath=True, cache=True)
     def spearman_numba_ultra(x: np.ndarray, y: np.ndarray) -> Tuple[float32, float32]:
         n = len(x)
         if n < 3:
@@ -88,7 +170,7 @@ if NUMBA_AVAILABLE:
         y_ranks = _get_ranks(y_valid)
         x_sum = 0.0
         y_sum = 0.0
-        for i in prange(n_valid):
+        for i in range(n_valid):
             x_sum += x_ranks[i]
             y_sum += y_ranks[i]
         x_mean = x_sum / n_valid
@@ -96,7 +178,7 @@ if NUMBA_AVAILABLE:
         cov = 0.0
         var_x = 0.0
         var_y = 0.0
-        for i in prange(n_valid):
+        for i in range(n_valid):
             dx = x_ranks[i] - x_mean
             dy = y_ranks[i] - y_mean
             cov += dx * dy
@@ -107,29 +189,17 @@ if NUMBA_AVAILABLE:
         r = cov / np.sqrt(var_x * var_y)
         if r > 1.0: r = 1.0
         if r < -1.0: r = -1.0
-        if abs(r) == 1.0:
-            p = 0.0
-        else:
-            t = r * np.sqrt((n_valid - 2) / (1 - r * r))
-            if abs(t) < 1.0:
-                p = 1.0 - 0.35 * abs(t)
-            elif abs(t) < 2.0:
-                p = 0.65 - 0.15 * abs(t)
-            elif abs(t) < 3.0:
-                p = 0.35 - 0.08 * abs(t)
-            else:
-                p = 0.01 * np.exp(-abs(t) / 3.0)
-            p = max(0.0, min(p * 2.0, 1.0))
+        p = _correlation_pvalue(r, n_valid)
         return np.float32(r), np.float32(p)
     
-    @njit(fastmath=True, cache=True, parallel=True)
+    @njit(fastmath=True, cache=True)
     def pearson_numba_ultra(x: np.ndarray, y: np.ndarray) -> Tuple[float32, float32]:
         n = len(x)
         if n < 3:
             return np.float32(np.nan), np.float32(1.0)
         x_sum = 0.0
         y_sum = 0.0
-        for i in prange(n):
+        for i in range(n):
             x_sum += x[i]
             y_sum += y[i]
         x_mean = x_sum / n
@@ -137,7 +207,7 @@ if NUMBA_AVAILABLE:
         cov = 0.0
         var_x = 0.0
         var_y = 0.0
-        for i in prange(n):
+        for i in range(n):
             dx = x[i] - x_mean
             dy = y[i] - y_mean
             cov += dx * dy
@@ -148,22 +218,10 @@ if NUMBA_AVAILABLE:
         r = cov / np.sqrt(var_x * var_y)
         if r > 1.0: r = 1.0
         if r < -1.0: r = -1.0
-        if abs(r) == 1.0:
-            p = 0.0
-        else:
-            t = r * np.sqrt((n - 2) / (1 - r * r))
-            if abs(t) < 1.0:
-                p = 1.0 - 0.35 * abs(t)
-            elif abs(t) < 2.0:
-                p = 0.65 - 0.15 * abs(t)
-            elif abs(t) < 3.0:
-                p = 0.35 - 0.08 * abs(t)
-            else:
-                p = 0.01 * np.exp(-abs(t) / 3.0)
-            p = max(0.0, min(p * 2.0, 1.0))
+        p = _correlation_pvalue(r, n)
         return np.float32(r), np.float32(p)
     
-    @njit(fastmath=True, cache=True, parallel=True)
+    @njit(fastmath=True, cache=True)
     def compute_correlation_numba(x: np.ndarray, y: np.ndarray, min_samples: int32, method: int) -> Tuple[float32, float32]:
         n = len(x)
         if n < min_samples:
@@ -206,19 +264,7 @@ if NUMBA_AVAILABLE:
         r = cov / np.sqrt(var_x * var_y)
         if r > 1.0: r = 1.0
         if r < -1.0: r = -1.0
-        if abs(r) == 1.0:
-            p = 0.0
-        else:
-            t = r * np.sqrt((valid_count - 2) / (1 - r * r))
-            if abs(t) < 1.0:
-                p = 1.0 - 0.35 * abs(t)
-            elif abs(t) < 2.0:
-                p = 0.65 - 0.15 * abs(t)
-            elif abs(t) < 3.0:
-                p = 0.35 - 0.08 * abs(t)
-            else:
-                p = 0.01 * np.exp(-abs(t) / 3.0)
-            p = max(0.0, min(p * 2.0, 1.0))
+        p = _correlation_pvalue(r, valid_count)
         return np.float32(r), np.float32(p)
     
     @njit(fastmath=True, cache=True, parallel=True)
@@ -249,14 +295,20 @@ else:
                 valid_mask = ~(np.isnan(x) | np.isnan(y))
                 if valid_mask.sum() < min_samples:
                     continue
-                corr, pval = pearsonr(x[valid_mask], y[valid_mask])
+                if method == 0:
+                    corr, pval = pearsonr(x[valid_mask], y[valid_mask])
+                elif method == 1:
+                    corr, pval = spearmanr(x[valid_mask], y[valid_mask])
+                else:
+                    corr, pval = kendalltau(x[valid_mask], y[valid_mask])
                 corr_batch[i, j] = corr
                 pval_batch[i, j] = pval
         return corr_batch, pval_batch
 
 
 class SharedMemoryManager:
-    def __init__(self):
+    def __init__(self, prefix: Optional[str] = None):
+        self.prefix = prefix or f"sgc_{os.getpid()}_{id(self):x}"
         self.shared_arrays = {}
         self.temp_files = {}
         self.logger = None
@@ -264,14 +316,15 @@ class SharedMemoryManager:
     def create_shared_array(self, name: str, shape: tuple, dtype: np.dtype):
         size = int(np.prod(shape) * np.dtype(dtype).itemsize)
         try:
-            shm = shared_memory.SharedMemory(name=name, create=True, size=size)
+            shm_name = f"{self.prefix}_{name}"
+            shm = shared_memory.SharedMemory(name=shm_name, create=True, size=size)
             array = np.ndarray(shape, dtype=dtype, buffer=shm.buf)
             self.shared_arrays[name] = (shm, array, shape, dtype)
             return array
         except Exception as e:
             if self.logger:
                 self.logger.warning(f"Shared memory failed, using memory mapping: {e}")
-            temp_file = os.path.join(CACHE_DIR, f"{name}.dat")
+            temp_file = os.path.join(CACHE_DIR, f"{self.prefix}_{name}.dat")
             self.temp_files[name] = temp_file
             with open(temp_file, 'wb') as f:
                 f.truncate(size)
@@ -295,11 +348,6 @@ class SharedMemoryManager:
                 os.unlink(temp_file)
             except:
                 pass
-        try:
-            import shutil
-            shutil.rmtree(CACHE_DIR, ignore_errors=True)
-        except:
-            pass
 
 
 class GeneCorrelationAnalyzer:
@@ -540,8 +588,6 @@ class GeneCorrelationAnalyzer:
                     'Progress': f"{end_idx}/{n_target}",
                     'Memory': f"{self._get_memory_usage():.0f}MB"
                 })
-                
-                gc.collect()
         
         self.logger.info(f"[Correlation] Calculation complete")
         
@@ -586,48 +632,53 @@ class GeneCorrelationAnalyzer:
         return corr_chunk, pval_chunk
     
     def _adjust_p_values_streaming(self, pval_shm: np.ndarray) -> np.ndarray:
+        """Apply multiple-testing correction globally across all valid p-values.
+
+        The previous implementation called multipletests() on arbitrary 200,000-element
+        chunks, which invalidates FDR family-wise guarantees. BH and similar corrections
+        are applied once over the full set of valid tests; the sorted-order algorithm is
+        O(n log n) and needs only one extra boolean/int array instead of a full copy.
+        """
         if self.p_adjust is None:
             self.logger.info("[P-value] Skipping correction")
             return pval_shm
-        
+
         self.logger.info(f"[P-value] Applying {self.p_adjust} correction...")
-        
-        n_target, n_de = pval_shm.shape
-        
-        pval_flat = pval_shm.flatten()
+
+        pval_flat = pval_shm.ravel()
         valid_mask = ~np.isnan(pval_flat)
-        pval_valid = pval_flat[valid_mask]
-        
-        self.logger.info(f"[P-value] Processing {len(pval_valid):,} valid P-values...")
-        
-        if len(pval_valid) > 0:
-            chunk_size = 200000
-            pval_adj = np.empty_like(pval_valid)
-            
-            with tqdm(total=len(pval_valid)//chunk_size + 1, desc="P-value correction", unit="batch",
-                     disable=not self.verbose or not TQDM_AVAILABLE) as pbar:
-                for i in range(0, len(pval_valid), chunk_size):
-                    end_idx = min(i + chunk_size, len(pval_valid))
-                    batch = pval_valid[i:end_idx]
-                    
-                    if len(batch) > 0:
-                        _, batch_adj, _, _ = multipletests(
-                            batch, method=self.p_adjust, alpha=self.threshold_p
-                        )
-                        pval_adj[i:end_idx] = batch_adj
-                    
-                    pbar.update(1)
-                    
-                    if i % (chunk_size * 10) == 0:
-                        gc.collect()
-            
-            pval_flat[valid_mask] = pval_adj
-            pval_shm[:] = pval_flat.reshape(n_target, n_de)
-            
-            self.logger.info(f"[P-value] Correction complete")
-        
+        n_valid = int(valid_mask.sum())
+        self.logger.info(f"[P-value] Processing {n_valid:,} valid P-values...")
+
+        if n_valid == 0:
+            return pval_shm
+
+        valid_positions = np.flatnonzero(valid_mask)
+        pvals = pval_flat[valid_positions].astype(np.float64)
+
+        if self.p_adjust == "fdr_bh":
+            # Benjamini-Hochberg on the full family (O(n log n), exact)
+            order = np.argsort(pvals, kind="mergesort")
+            ranked = pvals[order]
+            n = ranked.size
+            adjusted_sorted = np.empty(n, dtype=np.float64)
+            running_min = 1.0
+            for k in range(n - 1, -1, -1):
+                val = ranked[k] * n / (k + 1)
+                if val < running_min:
+                    running_min = val
+                adjusted_sorted[k] = running_min
+            adjusted = np.empty(n, dtype=np.float64)
+            adjusted[order] = np.minimum(adjusted_sorted, 1.0)
+        else:
+            _, adjusted, _, _ = multipletests(pvals, method=self.p_adjust, alpha=self.threshold_p)
+            adjusted = adjusted.astype(np.float64)
+
+        pval_flat[valid_positions] = adjusted.astype(np.float32)
+        pval_shm[...] = pval_flat.reshape(pval_shm.shape)
+        self.logger.info("[P-value] Correction complete")
         return pval_shm
-    
+
     def _extract_significant_pairs_efficient(
         self,
         corr_shm: np.ndarray,
@@ -656,58 +707,41 @@ class GeneCorrelationAnalyzer:
             return pd.DataFrame()
         
         target_indices, de_indices = np.where(sig_mask)
-        
-        records = []
-        batch_size = 10000
-        
-        with tqdm(total=n_sig, desc="Organizing pairs", unit="pair",
-                 disable=not self.verbose or not TQDM_AVAILABLE) as pbar:
-            for batch_start in range(0, n_sig, batch_size):
-                batch_end = min(batch_start + batch_size, n_sig)
-                
-                batch_records = []
-                for idx in range(batch_start, batch_end):
-                    i = target_indices[idx]
-                    j = de_indices[idx]
-                    
-                    corr = corr_shm[i, j]
-                    pval = pval_shm[i, j]
-                    
-                    abs_corr = abs(corr)
-                    if abs_corr >= 0.8: strength = "very_strong"
-                    elif abs_corr >= 0.6: strength = "strong"
-                    elif abs_corr >= 0.4: strength = "moderate"
-                    elif abs_corr >= 0.2: strength = "weak"
-                    else: strength = "very_weak"
-                    
-                    if pval < 0.001: sig_level = "***"
-                    elif pval < 0.01: sig_level = "**"
-                    elif pval < 0.05: sig_level = "*"
-                    else: sig_level = "ns"
-                    
-                    batch_records.append({
-                        "target_gene": target_genes[i],
-                        "de_gene": de_genes[j],
-                        "correlation": corr,
-                        "p_value": pval,
-                        "abs_correlation": abs_corr,
-                        "correlation_strength": strength,
-                        "correlation_type": "positive" if corr > 0 else "negative",
-                        "significance_level": sig_level,
-                        "is_significant": True
-                    })
-                
-                records.extend(batch_records)
-                pbar.update(batch_end - batch_start)
-        
-        sig_pairs = pd.DataFrame(records)
-        
-        if not sig_pairs.empty:
-            sig_pairs = sig_pairs.sort_values("abs_correlation", ascending=False)
-            self.logger.info(f"[Significant] Organization complete")
-        
+        corr_vals = corr_shm[target_indices, de_indices].astype(np.float32)
+        pval_vals = pval_shm[target_indices, de_indices].astype(np.float32)
+        abs_corr = np.abs(corr_vals)
+
+        # Vectorized label assignment (avoids one Python dict per significant pair)
+        strength = np.select(
+            [abs_corr >= 0.8, abs_corr >= 0.6, abs_corr >= 0.4, abs_corr >= 0.2],
+            ["very_strong", "strong", "moderate", "weak"],
+            default="very_weak"
+        )
+        sig_level = np.select(
+            [pval_vals < 0.001, pval_vals < 0.01, pval_vals < 0.05],
+            ["***", "**", "*"],
+            default="ns"
+        )
+        corr_type = np.where(corr_vals > 0, "positive", "negative")
+
+        tgt = np.asarray(target_genes, dtype=object)[target_indices]
+        deg = np.asarray(de_genes, dtype=object)[de_indices]
+
+        sig_pairs = pd.DataFrame({
+            "target_gene": tgt,
+            "de_gene": deg,
+            "correlation": corr_vals,
+            "p_value": pval_vals,
+            "abs_correlation": abs_corr,
+            "correlation_strength": strength,
+            "correlation_type": corr_type,
+            "significance_level": sig_level,
+            "is_significant": True,
+        })
+        sig_pairs = sig_pairs.sort_values("abs_correlation", ascending=False)
+        self.logger.info("[Significant] Organization complete")
         return sig_pairs
-    
+
     def _get_memory_usage(self) -> float:
         try:
             import psutil
@@ -841,20 +875,19 @@ class GeneCorrelationAnalyzer:
             mode = 'w'
 
         with open_func(filepath, mode, encoding='utf-8') as f:
-            header_line = ','.join([''] + list(df.columns))
+            header_line = ','.join([''] + [str(c) for c in df.columns])
             f.write(header_line + '\n')
-
+            id_index = df.index.to_numpy()
+            values = df.to_numpy(dtype=np.float64)
             for start_idx in range(0, total_rows, chunk_size):
                 end_idx = min(start_idx + chunk_size, total_rows)
-
-                chunk = df.iloc[start_idx:end_idx]
-
-                for row_idx in range(len(chunk)):
-                    row_data = chunk.iloc[row_idx]
-                    row_str = ','.join([str(row_data.name)] +
-                                     [f'{v:.6g}' if pd.notna(v) else '' for v in row_data.values])
-                    f.write(row_str + '\n')
-
+                chunk_ids = id_index[start_idx:end_idx]
+                chunk_vals = values[start_idx:end_idx]
+                lines = [
+                    ','.join([str(name)] + [f'{v:.6g}' if np.isfinite(v) else '' for v in row])
+                    for name, row in zip(chunk_ids, chunk_vals)
+                ]
+                f.write('\n'.join(lines) + '\n')
                 if end_idx % 10000 == 0:
                     f.flush()
 
